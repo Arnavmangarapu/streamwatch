@@ -43,7 +43,7 @@ export default function Vitals() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Panel 1 */}
         <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl p-4">
-          <h3 className="text-sm font-medium text-gray-900 dark:text-white mb-3">Panel 1 - Client Query Traffic</h3>
+          <h3 className="text-sm font-medium text-gray-900 dark:text-white mb-3">Panel 1 - Application Query Traffic</h3>
           <div className="h-96">
             <MetricFrame panelId={1} grafanaUrl={grafanaUrl} />
           </div>
@@ -57,9 +57,9 @@ export default function Vitals() {
           </div>
         </div>
 
-        {/* Panel 3 - System Metrics */}
+        {/* Panel 3 - Backend Process Memory */}
         <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl p-4">
-          <h3 className="text-sm font-medium text-gray-900 dark:text-white mb-3">Panel 3 - System Metrics</h3>
+          <h3 className="text-sm font-medium text-gray-900 dark:text-white mb-3">Panel 3 - Backend Process Memory</h3>
           <div className="h-96">
             <MetricFrame panelId={3} grafanaUrl={grafanaUrl} />
           </div>
@@ -67,7 +67,7 @@ export default function Vitals() {
 
         {/* Panel 4 - User Queries */}
         <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl p-4">
-          <h3 className="text-sm font-medium text-gray-900 dark:text-white mb-3">Panel 4 - User Queries & MongoDB Queries</h3>
+          <h3 className="text-sm font-medium text-gray-900 dark:text-white mb-3">Panel 4 - AI Query Outcomes</h3>
           <div className="h-96">
             <MetricFrame panelId={4} grafanaUrl={grafanaUrl} />
           </div>
@@ -77,7 +77,7 @@ export default function Vitals() {
       <div className="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-700/50 rounded-2xl p-4">
         <p className="text-sm text-yellow-800 dark:text-yellow-300">
           <strong>Note:</strong> Make sure Grafana is running and the dashboard is configured with the panel IDs (1, 2, 3, 4).
-          Panel 4 displays user queries and MongoDB queries. The panels will be displayed in kiosk mode. If panels don't load, verify the Grafana URL and dashboard configuration.
+          Panel 4 shows aggregate AI query outcomes. Individual questions and results stay in the AI Analyst’s query history. The panels will be displayed in kiosk mode. If panels don't load, verify the Grafana URL and dashboard configuration.
         </p>
       </div>
     </div>
