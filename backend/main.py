@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any, Union
 from enum import Enum
+from time import perf_counter
 
 from fastapi import FastAPI, HTTPException, Depends, Request, Response, status, Body, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
@@ -229,23 +230,32 @@ def get_or_create_gauge(name, documentation, labels):
             pass
         return Gauge(name, documentation, labels)
 
-CLIENT_QUERY_TRAFFIC = get_or_create_gauge(
-    'client_query_traffic',
-    'Total number of queries by client',
-    ['user_name', 'client_ip', 'query_type']
+# Application metrics intentionally exclude user identity and request contents.
+# Per-request context belongs in the query history, not in time-series labels.
+CLIENT_QUERY_TRAFFIC = get_or_create_counter(
+    'streamwatch_queries',
+    'Instrumented application operations started',
+    ['query_type']
 )
 
 PACKET_SIZE_BYTES = get_or_create_histogram(
     'packet_size_bytes',
     'Size of packets (queries and responses) in bytes',
-    ['direction', 'user_name'],
+    ['direction'],
     buckets=[100, 500, 1000, 5000, 10000, 50000, 100000]
 )
 
-STREAMWATCH_AI_QUERY_LOG = get_or_create_gauge(
-    'streamwatch_ai_query_log',
-    'AI queries with full context exposed via labels',
-    ['user_name', 'client_ip', 'status', 'question', 'mongo_query', 'result']
+AI_QUERY_OUTCOMES = get_or_create_counter(
+    'streamwatch_ai_queries',
+    'Completed AI query requests by outcome',
+    ['status']
+)
+
+AI_QUERY_DURATION = get_or_create_histogram(
+    'streamwatch_ai_query_duration_seconds',
+    'AI query request duration including validation and history persistence',
+    ['status'],
+    buckets=[0.1, 0.5, 1, 2.5, 5, 10, 30, 60]
 )
 
 # In-memory storage (Ported from server.js)
@@ -294,7 +304,7 @@ def update_packet_stats(username: str, direction: str, size: int):
         stats["packets"]["received"] += size
 
 def record_packet_size(direction: str, username: str, size: int):
-    PACKET_SIZE_BYTES.labels(direction=direction, user_name=username or 'anonymous').observe(size)
+    PACKET_SIZE_BYTES.labels(direction=direction).observe(size)
     update_packet_stats(username or 'anonymous', direction, size)
 
 # --- Database & Models ---
@@ -626,7 +636,7 @@ async def create_sensor_data(data: SensorDataModel, request: Request):
         request_size = len(json.dumps(data_dict, default=str))
         
         record_packet_size('request', username, request_size)
-        CLIENT_QUERY_TRAFFIC.labels(user_name=username, client_ip=client_ip, query_type='CREATE').inc()
+        CLIENT_QUERY_TRAFFIC.labels(query_type='CREATE').inc()
         
         result = await db.sensor_data.insert_one(data_dict)
         saved_data = await db.sensor_data.find_one({"_id": result.inserted_id})
@@ -651,7 +661,7 @@ async def update_sensor_data(id: str, data: Dict[str, Any], request: Request):
         
         request_size = len(json.dumps(data, default=str))
         record_packet_size('request', username, request_size)
-        CLIENT_QUERY_TRAFFIC.labels(user_name=username, client_ip=client_ip, query_type='UPDATE').inc()
+        CLIENT_QUERY_TRAFFIC.labels(query_type='UPDATE').inc()
         
         from bson import ObjectId
         result = await db.sensor_data.find_one_and_update(
@@ -682,7 +692,7 @@ async def delete_sensor_data(id: str, request: Request):
         username = user["username"] if user else "anonymous"
         client_ip = get_client_ip(request)
         
-        CLIENT_QUERY_TRAFFIC.labels(user_name=username, client_ip=client_ip, query_type='DELETE').inc()
+        CLIENT_QUERY_TRAFFIC.labels(query_type='DELETE').inc()
         
         from bson import ObjectId
         result = await db.sensor_data.find_one_and_delete({"_id": ObjectId(id)})
@@ -890,6 +900,8 @@ async def reset_password(data: ResetPassword):
 
 @app.post("/api/ai-query")
 async def ai_query(query: AIQuery, request: Request):
+    started = perf_counter()
+    outcome = "error"
     try:
         user_info = await get_current_user(request)
         username = query.username or (user_info["username"] if user_info else "anonymous")
@@ -900,7 +912,7 @@ async def ai_query(query: AIQuery, request: Request):
             
         request_size = len(json.dumps(query.dict(), default=str))
         record_packet_size('request', username, request_size)
-        CLIENT_QUERY_TRAFFIC.labels(user_name=username, client_ip=client_ip, query_type='AI_Query').inc()
+        CLIENT_QUERY_TRAFFIC.labels(query_type='AI_Query').inc()
         
         logger.info(f"[AI_QUERY] User: {username} | IP: {client_ip} | Question: {query.question}")
         
@@ -917,10 +929,7 @@ async def ai_query(query: AIQuery, request: Request):
                 "timestamp": datetime.utcnow()
             })
             
-            STREAMWATCH_AI_QUERY_LOG.labels(
-                user_name=username, client_ip=client_ip, status='blocked',
-                question=query.question[:500], mongo_query='BLOCKED', result=malicious_reason[:500]
-            ).set(1)
+            outcome = "blocked"
             
             return JSONResponse(
                 status_code=403,
@@ -945,10 +954,7 @@ async def ai_query(query: AIQuery, request: Request):
                 "timestamp": datetime.utcnow()
             })
             
-            STREAMWATCH_AI_QUERY_LOG.labels(
-                user_name=username, client_ip=client_ip, status='blocked',
-                question=query.question[:500], mongo_query=json.dumps(mongo_query_obj)[:1000], result=validation['reason'][:500]
-            ).set(1)
+            outcome = "blocked"
             
             return JSONResponse(
                 status_code=403,
@@ -1013,8 +1019,8 @@ async def ai_query(query: AIQuery, request: Request):
         result_count = len(final_response.get("result", [])) if isinstance(final_response.get("result"), list) else 1
         logger.info(f"[AI_QUERY_RESPONSE] Returning {result_count} item(s) to client")
         
-        return final_response
-        
+        # Save history and record response activity before returning.
+        # The former early return made all of this success bookkeeping unreachable.
         # Save History
         await db.query_history.insert_one({
             "username": username,
@@ -1026,32 +1032,26 @@ async def ai_query(query: AIQuery, request: Request):
             "timestamp": datetime.utcnow()
         })
         
-        response_size = len(json.dumps(response_data, default=str))
+        response_size = len(json.dumps(final_response))
         record_packet_size('response', username, response_size)
         track_query_history(username, client_ip, query.question, mongo_query_obj, 'AI_Query')
         
         logger.info(f"[AI_QUERY_RESULT] User: {username} | Found {len(result) if isinstance(result, list) else 1} result(s)")
         
-        STREAMWATCH_AI_QUERY_LOG.labels(
-            user_name=username, client_ip=client_ip, status='success',
-            question=query.question[:500], mongo_query=json.dumps(mongo_query_obj)[:1000],
-            result=json.dumps(result[:5] if isinstance(result, list) else result, default=str)[:2000]
-        ).set(1)
-        
-        return response_data
+        outcome = "success"
+        return final_response
 
+    except HTTPException as exc:
+        # Preserve expected validation/quota statuses instead of turning them into 500s.
+        outcome = "client_error" if 400 <= exc.status_code < 500 else "error"
+        raise
     except Exception as e:
         logger.error(f"Error processing AI query: {e}")
-        user_info = await get_current_user(request)
-        username = query.username or (user_info["username"] if user_info else "anonymous")
-        client_ip = get_client_ip(request)
-        
-        STREAMWATCH_AI_QUERY_LOG.labels(
-            user_name=username, client_ip=client_ip, status='error',
-            question=query.question[:500], mongo_query='N/A', result=str(e)[:500]
-        ).set(1)
-        
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        # One outcome and duration per request, including blocked and failing paths.
+        AI_QUERY_OUTCOMES.labels(status=outcome).inc()
+        AI_QUERY_DURATION.labels(status=outcome).observe(perf_counter() - started)
 
 @app.get("/api/ai-query-history/{username}")
 async def get_ai_query_history(username: str, limit: int = 10):
