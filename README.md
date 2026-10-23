@@ -142,3 +142,79 @@ _Once Grafana is running:_
 - **Database**: MongoDB (Motor/PyMongo)
 - **Monitoring**: Prometheus, Grafana
 - **AI**: Google Gemini API
+
+## Monitoring design and dashboard migration
+
+The original prototype used `streamwatch_ai_query_log` labels for full questions,
+queries, results and user identities. Those values create unbounded time-series
+cardinality; truncating strings does not bound the number of distinct values.
+Query context now stays in application history. The Prometheus endpoint exposes
+aggregate measurements with bounded label sets:
+
+| Metric | Labels | Meaning |
+| --- | --- | --- |
+| `streamwatch_queries_total` | `query_type` | Instrumented application operations started |
+| `streamwatch_ai_queries_total` | `status` | AI requests completed as `success`, `blocked`, `client_error`, or `error` |
+| `streamwatch_ai_query_duration_seconds` | `status` | Time in the AI handler, including history persistence |
+| `packet_size_bytes` | `direction` | Request/response size distributions |
+
+The existing per-user history and statistics remain in the application. Do not
+put request IDs or query contents back into metric labels. For individual query
+inspection, use the application's history APIs. See the [Prometheus label
+cardinality guidance](https://prometheus.io/docs/practices/naming/#labels).
+
+Update any locally configured Grafana panels that refer to
+`client_query_traffic`, `streamwatch_ai_query_log`, or per-user packet labels.
+A compatible four-panel dashboard and datasource provisioning files are now
+versioned under `monitoring/grafana/`. Existing dashboards created outside the
+repository still need their queries updated. Useful aggregate queries include:
+
+```promql
+sum by (query_type) (rate(streamwatch_queries_total[5m]))
+sum by (status) (rate(streamwatch_ai_queries_total[5m]))
+histogram_quantile(0.95, sum by (le) (rate(streamwatch_ai_query_duration_seconds_bucket[5m])))
+```
+
+Successful AI requests persist history, record response size, and update the
+application history before returning the JSON-safe response. A history write
+failure returns an error rather than reporting a completed success. Expected
+HTTP validation and quota statuses are preserved.
+
+### Regression checks
+
+```bash
+cd backend
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+cd ..
+python -m unittest discover -s tests -v
+```
+
+The tests call the real FastAPI application through an ASGI transport. MongoDB,
+Gemini and user lookup are mocked; no database, model, email or monitoring
+services are started. They cover successful find/aggregate queries, history and
+response bookkeeping, both blocked paths, validation/quota/server errors, and
+bounded metric series across different questions and users. A live MongoDB,
+Gemini, Prometheus and Grafana check is still needed before deployment.
+
+
+### Provision the included monitoring dashboard
+
+The files under `monitoring/` configure local services on loopback:
+
+- `prometheus.yml` scrapes the backend at `127.0.0.1:5000` every five seconds.
+- `grafana/provisioning/datasources/prometheus.yml` points Grafana to Prometheus
+  at `127.0.0.1:9090`.
+- `grafana/dashboards/streamwatch.json` defines the `streamwatch` dashboard used
+  by the frontend: application query traffic, mean packet size, backend process
+  memory, and aggregate AI query outcomes.
+
+Set `STREAMWATCH_DASHBOARD_PATH` to the absolute path of
+`monitoring/grafana/dashboards` and point Grafana's provisioning path to
+`monitoring/grafana/provisioning` when starting your local Grafana instance.
+The frontend embeds this dashboard and follows the selected light/dark theme.
+Query text and results are available in AI Analyst history, not metric labels.
+Panels show real requests only; idle or unconfigured services may show no data.
+Keep local-development services bound to loopback. Configure normal authentication
+and deployment settings before making a service externally accessible.
