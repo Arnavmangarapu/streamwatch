@@ -1,6 +1,6 @@
 # StreamWatch - Real-Time Database Monitoring
 
-StreamWatch is a full-stack observability platform for monitoring MongoDB-backed applications. It combines Prometheus, Grafana, FastAPI, and AI-assisted querying to provide real-time database insights, system metrics, and secure natural-language analytics.
+StreamWatch is a full-stack observability platform for monitoring MongoDB-backed applications. It combines Prometheus, Grafana, FastAPI, and AI-assisted querying to provide real-time database insights, application metrics, and natural-language queries. The KMIT Artificial Intelligence Project School recorded project completion on 29 January 2026.
 
 ## Architecture
 
@@ -20,7 +20,7 @@ Prometheus
       │
       ▼
 Grafana
-````
+```
 
 ## Features
 
@@ -67,20 +67,20 @@ This project implements modern observability tools within a live web application
 
 - **How it works:** Prometheus is a time-series database that actively "pulls" (scrapes) metrics from an application's `/metrics` endpoint at regular intervals.
     
-- **Its role here:** Our FastAPI backend utilizes the `prometheus_client` library to expose metrics such as active connections, AI query counts, response sizes, and endpoint latencies. Prometheus continuously scrapes these numbers and stores them efficiently over time.
+- **Its role here:** Our FastAPI backend utilizes the `prometheus_client` library to expose metrics such as application operations, AI query outcomes and duration, and request/response sizes. Prometheus continuously scrapes these numbers and stores them efficiently over time.
 
 ### 2. Grafana (The Visualizer)
 
 - **How it works:** Grafana connects to various data sources (like Prometheus) and translates raw metric data into beautiful, human-readable charts, graphs, and alerts.
     
-- **Its role here:** Grafana connects directly to our local Prometheus instance to render visual dashboards of our MongoDB traffic and application health. The Stream Watch frontend then embeds these dashboards directly into the **System Vitals** page for easy administrative access.
+- **Its role here:** Grafana connects directly to our local Prometheus instance to render visual dashboards of our MongoDB traffic and application health. The StreamWatch frontend then embeds these dashboards directly into the **System Vitals** page for easy administrative access.
 
 ## Quick Start
 
 ### Prerequisites
 
-- Node.js (v16+)
-- Python 3.8+
+- Node.js 18+ for the Vite 5 frontend
+- Python 3.10+
 - MongoDB (Local or Atlas)
 - Prometheus & Grafana (Local Installations)
 
@@ -115,11 +115,11 @@ npm run dev
 
 **Start Prometheus:**
 
-You need a `prometheus.yml` configuration file that points to the backend (e.g., `localhost:5000`).
+From the repository root, use the included configuration to scrape the FastAPI backend.
 
 ```bash
 # Run Prometheus locally with your config
-prometheus --config.file=prometheus.yml
+prometheus --config.file=monitoring/prometheus.yml
 ```
 
 **Start Grafana:**
